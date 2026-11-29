@@ -12,9 +12,8 @@ import SummaryCard from "@/components/molecules/SummaryCard";
 import ProgressTargetBar from "@/components/molecules/ProgressTargetBar";
 import RecommendationCard from "@/components/molecules/RecommendationCard";
 import Badge from "@/components/atoms/Badge";
-import { fetchTopProducts, fetchWasteLogs, createWasteLog, fetchUmkmInsight, fetchListingMetrics } from "@/lib/analytics";
-
-const UMKM_ID = 1;
+import { fetchWasteLogs, createWasteLog, fetchUmkmInsight, fetchListingMetrics } from "@/lib/analytics";
+import { getUser } from "@/lib/auth";
 
 // Sub-tab masing-masing section.
 const ANALITIK_TABS = ["Penjualan", "Produk", "Food Waste", "Customer", "Sustainability", "Visualisasi"];
@@ -29,7 +28,6 @@ export default function AnalitikPage() {
   const [dateFilter, setDateFilter] = useState("Juni 2025");
   const [showDateDropdown, setShowDateDropdown] = useState(false);
   const [showExportDropdown, setShowExportDropdown] = useState(false);
-  const [topProducts, setTopProducts] = useState([]);
   const [wasteLogs, setWasteLogs] = useState([]);
   const [showWasteForm, setShowWasteForm] = useState(false);
   const [wasteForm, setWasteForm] = useState({ food_name: "", category: "Bahan Baku", estimated_weight: "", reason: "" });
@@ -39,16 +37,14 @@ export default function AnalitikPage() {
 
   useEffect(() => {
     let active = true;
-    fetchTopProducts(UMKM_ID, 5).then((data) => {
-      if (active) setTopProducts(data);
-    });
-    fetchWasteLogs(UMKM_ID).then((data) => {
+    const umkmId = getUser()?.id || 1;
+    fetchWasteLogs(umkmId).then((data) => {
       if (active) setWasteLogs(data);
     });
-    fetchUmkmInsight(UMKM_ID).then((data) => {
+    fetchUmkmInsight(umkmId).then((data) => {
       if (active) setInsightData(data);
     });
-    fetchListingMetrics(UMKM_ID).then((data) => {
+    fetchListingMetrics(umkmId).then((data) => {
       if (active) setListingMetrics(data);
     });
     return () => {
@@ -60,7 +56,9 @@ export default function AnalitikPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const section = new URLSearchParams(window.location.search).get("section");
-    if (section && section.toLowerCase() === "insight") setView("Insight");
+    if (section && section.toLowerCase() === "insight") {
+      queueMicrotask(() => setView("Insight"));
+    }
   }, []);
 
   if (authLoading) {
@@ -117,13 +115,14 @@ export default function AnalitikPage() {
           </div>
         );
 
-      case "Produk":
+      case "Produk": {
+        const effectiveTopProducts = insightData?.top_products || [];
         return (
           <div className="grid-2">
             <div className="card">
               <h3 style={{ marginBottom: '15px' }}>Produk Terlaris</h3>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-                {topProducts.map((product, index) => (
+                {effectiveTopProducts.length > 0 ? effectiveTopProducts.map((product, index) => (
                   <div key={product.product_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div>
                       <div style={{ fontWeight: 600 }}>{product.name}</div>
@@ -131,7 +130,9 @@ export default function AnalitikPage() {
                     </div>
                     <Badge type="success">Peringkat {index + 1}</Badge>
                   </div>
-                ))}
+                )) : (
+                  <div style={{ fontSize: '0.875rem', color: '#6B7280' }}>Belum ada produk terjual terverifikasi.</div>
+                )}
               </div>
             </div>
             <div className="card">
@@ -157,6 +158,7 @@ export default function AnalitikPage() {
             </div>
           </div>
         );
+      }
 
       case "Food Waste":
         return (
@@ -268,13 +270,13 @@ export default function AnalitikPage() {
                           setWasteLoading(true);
                           try {
                             await createWasteLog({
-                              umkm_id: UMKM_ID,
+                              umkm_id: getUser()?.id || 1,
                               food_name: wasteForm.food_name,
                               category: wasteForm.category,
                               estimated_weight: parseFloat(wasteForm.estimated_weight) || 0,
                               reason: "Manual: " + wasteForm.reason,
                             });
-                            const data = await fetchWasteLogs(UMKM_ID);
+                            const data = await fetchWasteLogs(getUser()?.id || 1);
                             setWasteLogs(data);
                             setShowWasteForm(false);
                             setWasteForm({ food_name: "", category: "Bahan Baku", estimated_weight: "", reason: "" });
@@ -337,8 +339,8 @@ export default function AnalitikPage() {
               <div className="card"><h3 style={{ fontSize: '0.75rem', color: '#6B7280' }}>Customer Baru</h3><div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#10B981' }}>298</div></div>
               <div className="card"><h3 style={{ fontSize: '0.75rem', color: '#6B7280' }}>Customer Aktif</h3><div style={{ fontSize: '1.5rem', fontWeight: 700 }}>512</div></div>
               <div className="card"><h3 style={{ fontSize: '0.75rem', color: '#6B7280' }}>Repeat Customer</h3><div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#3B82F6' }}>556</div></div>
-              <div className="card"><h3 style={{ fontSize: '0.75rem', color: '#6B7280' }}>Rating Rata-rata</h3><div style={{ fontSize: '1.5rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '5px' }}>4.6 <Star size={16} color="#F59E0B" fill="#F59E0B" /></div></div>
-              <div className="card"><h3 style={{ fontSize: '0.75rem', color: '#6B7280' }}>Jumlah Ulasan</h3><div style={{ fontSize: '1.5rem', fontWeight: 700 }}>2.068</div></div>
+              <div className="card"><h3 style={{ fontSize: '0.75rem', color: '#6B7280' }}>Rating Rata-rata</h3><div style={{ fontSize: '1.5rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '5px' }}>{insightData ? (insightData.review_count > 0 ? insightData.avg_rating.toFixed(1) : '—') : '—'} <Star size={16} color="#F59E0B" fill="#F59E0B" /></div></div>
+              <div className="card"><h3 style={{ fontSize: '0.75rem', color: '#6B7280' }}>Jumlah Ulasan</h3><div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{insightData ? insightData.review_count.toLocaleString('id-ID') : '0'}</div></div>
             </div>
             <div className="card">
               <h3 style={{ marginBottom: '10px' }}>Rasio Customer Baru vs Repeat</h3>
@@ -376,7 +378,7 @@ export default function AnalitikPage() {
             </div>
             <div className="card" style={{ gridColumn: '1 / -1' }}>
               <h3 style={{ marginBottom: '15px' }}>Sustainability Score</h3>
-              <ProgressTargetBar title="Score Keberlanjutan Savora" current="A+" target="Max" percentage={95} color="#10B981" statusText="Sangat Baik" />
+              <ProgressTargetBar title="Score Keberlanjutan SavePlate" current="A+" target="Max" percentage={95} color="#10B981" statusText="Sangat Baik" />
               <p style={{ fontSize: '0.875rem', color: '#6B7280', marginTop: '10px' }}>Skor ini dihitung berdasarkan rasio makanan terselamatkan dibandingkan limbah, serta dampaknya terhadap pengurangan jejak karbon.</p>
             </div>
           </div>
@@ -471,9 +473,9 @@ export default function AnalitikPage() {
                     listingMetrics.map((item) => (
                       <tr key={item.product_id} style={{ borderBottom: '1px solid #E5E7EB' }}>
                         <td style={{ padding: '12px 16px', fontWeight: 500, fontSize: '0.875rem' }}>{item.name}</td>
-                        <td style={{ padding: '12px 16px', fontSize: '0.875rem' }}>{item.views || Math.floor(Math.random()*2000 + 500)}</td>
-                        <td style={{ padding: '12px 16px', fontSize: '0.875rem' }}>{item.ctr ? (item.ctr * 100).toFixed(1) : (Math.random()*15+5).toFixed(1)}%</td>
-                        <td style={{ padding: '12px 16px', fontSize: '0.875rem', color: '#10B981' }}>{item.conversion_rate ? (item.conversion_rate * 100).toFixed(1) : (Math.random()*15+10).toFixed(1)}%</td>
+                        <td style={{ padding: '12px 16px', fontSize: '0.875rem' }}>{item.views ?? 0}</td>
+                        <td style={{ padding: '12px 16px', fontSize: '0.875rem' }}>{item.ctr != null ? (item.ctr * 100).toFixed(1) : '0.0'}%</td>
+                        <td style={{ padding: '12px 16px', fontSize: '0.875rem', color: '#10B981' }}>{item.conversion_rate != null ? (item.conversion_rate * 100).toFixed(1) : '0.0'}%</td>
                         <td style={{ padding: '12px 16px', fontSize: '0.875rem' }}>{item.units_sold}</td>
                         <td style={{ padding: '12px 16px', fontSize: '0.875rem', color: '#EF4444' }}>{item.stock_left}</td>
                         <td style={{ padding: '12px 16px', fontSize: '0.875rem', fontWeight: 600 }}>{(item.sell_through * 100).toFixed(0)}%</td>
@@ -494,9 +496,9 @@ export default function AnalitikPage() {
           <div className="card">
             <h3 style={{ marginBottom: '20px' }}>Rekomendasi Dynamic Pricing</h3>
             <div className="grid-3">
-              <RecommendationCard type="info" icon={<DollarSign size={20} />} title="Diskon 50% untuk Salad Bowl" description="Sisa 4 jam kelayakan. Turunkan harga menjadi Rp 14.000 untuk memicu impulse buying." actionText="Terapkan Diskon" onClick={() => alert("Simulasi Savora MVP: Harga produk Salad Bowl berhasil diturunkan menjadi Rp 14.000!")} />
+              <RecommendationCard type="info" icon={<DollarSign size={20} />} title="Diskon 50% untuk Salad Bowl" description="Sisa 4 jam kelayakan. Turunkan harga menjadi Rp 14.000 untuk memicu impulse buying." actionText="Terapkan Diskon" onClick={() => alert("Simulasi SavePlate MVP: Harga produk Salad Bowl berhasil diturunkan menjadi Rp 14.000!")} />
               <RecommendationCard type="success" icon={<TrendingUp size={20} />} title="Harga Normal Mystery Box" description="Permintaan sangat tinggi. Pertahankan harga Rp 25.000 tanpa perlu tambahan diskon ekstra." />
-              <RecommendationCard type="critical" icon={<DollarSign size={20} />} title="Flash Sale Sore Hari" description="Banyak user aktif jam 16.00-18.00. Aktifkan diskon 30% pada jam tersebut khusus untuk Roti." actionText="Jadwalkan Flash Sale" onClick={() => alert("Simulasi Savora MVP: Flash Sale berhasil dijadwalkan!")} />
+              <RecommendationCard type="critical" icon={<DollarSign size={20} />} title="Flash Sale Sore Hari" description="Banyak user aktif jam 16.00-18.00. Aktifkan diskon 30% pada jam tersebut khusus untuk Roti." actionText="Jadwalkan Flash Sale" onClick={() => alert("Simulasi SavePlate MVP: Flash Sale berhasil dijadwalkan!")} />
             </div>
           </div>
           </div>
@@ -533,7 +535,7 @@ export default function AnalitikPage() {
             <div className="card">
               <h3 style={{ marginBottom: '20px' }}>Insight Perilaku & Loyalitas</h3>
               <RecommendationCard type="info" icon={<Clock size={20} />} title="Jam Pembelian Terbaik: 18.00 - 19.00" description="Sebagian besar pembelian food rescue terjadi pada jam pulang kerja. Pasang notifikasi promo di jam 17.30." />
-              <RecommendationCard type="success" icon={<Users size={20} />} title="Sapa Repeat Customer Anda" description="65% pembeli adalah pelanggan tetap. Tawarkan 'Loyalty Badge' agar mereka makin rajin berbelanja." actionText="Buat Program Loyalitas" onClick={() => alert("Simulasi Savora MVP: Fitur Program Loyalitas akan segera hadir!")} />
+              <RecommendationCard type="success" icon={<Users size={20} />} title="Sapa Repeat Customer Anda" description="65% pembeli adalah pelanggan tetap. Tawarkan 'Loyalty Badge' agar mereka makin rajin berbelanja." actionText="Buat Program Loyalitas" onClick={() => alert("Simulasi SavePlate MVP: Fitur Program Loyalitas akan segera hadir!")} />
             </div>
             <div className="card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
@@ -568,7 +570,7 @@ export default function AnalitikPage() {
                 </div>
                 {ks.badge === "Gawat" && (
                   <div style={{ marginTop: '15px', padding: '10px', backgroundColor: '#FEE2E2', borderRadius: '8px', borderLeft: '4px solid #EF4444', fontSize: '0.875rem', color: '#991B1B' }}>
-                    <strong>Peringatan!</strong> Ditemukan banyak laporan "Basi / Bau" dari beberapa pelanggan. Segera periksa kualitas bahan dan kurangi porsi harian!
+                    <strong>Peringatan!</strong> Ditemukan banyak laporan &quot;Basi / Bau&quot; dari beberapa pelanggan. Segera periksa kualitas bahan dan kurangi porsi harian!
                   </div>
                 )}
               </div>
@@ -585,7 +587,7 @@ export default function AnalitikPage() {
             <div className="card">
               <h3 style={{ marginBottom: '20px' }}>Target Bulanan</h3>
               <ProgressTargetBar title="Target Pengurangan Food Waste" current="73%" target="85%" percentage={85} color="#F59E0B" statusText="On Progress" />
-              <ProgressTargetBar title="Savora Rescue Score" current="92" target="95" percentage={96} color="#10B981" statusText="Hampir Tercapai" />
+              <ProgressTargetBar title="SavePlate Rescue Score" current="92" target="95" percentage={96} color="#10B981" statusText="Hampir Tercapai" />
               <div style={{ marginTop: '20px', padding: '15px', backgroundColor: '#F9FAFB', borderRadius: '8px', fontSize: '0.875rem' }}>
                 Ayo tingkatkan donasi produk H-1 basi untuk langsung mendapatkan lonjakan poin *Rescue Score*!
               </div>
@@ -593,7 +595,7 @@ export default function AnalitikPage() {
             <div className="card">
               <h3 style={{ marginBottom: '20px' }}>Rekomendasi Keberlanjutan (Eco-Insight)</h3>
               <RecommendationCard type="success" icon={<Leaf size={20} />} title="Strategi Mengurangi Food Waste 15%" description="Gunakan sistem First In First Out (FIFO) dengan ketat di kulkas penyimpanan Anda." />
-              <RecommendationCard type="info" icon={<Zap size={20} />} title="Meningkatkan Food Rescue Score" description="Donasikan 10 porsi makanan berlebih (kurang layak jual tapi masih aman) ke Savora Shelter hari ini." actionText="Mulai Donasi" onClick={() => alert("Simulasi Savora MVP: Mengarahkan Anda ke formulir Mitra Donasi...")} />
+              <RecommendationCard type="info" icon={<Zap size={20} />} title="Percepat Penyelamatan Surplus Sore Hari" description="Aktifkan diskon dinamis pada produk dengan masa layak di bawah 40% agar stok cepat terserap pelanggan sebelum tutup." actionText="Kelola Produk Surplus" onClick={() => setActiveTab("Produk")} />
             </div>
           </div>
         );
@@ -706,6 +708,53 @@ export default function AnalitikPage() {
             ))}
           </div>
         </div>
+
+        {/* AI Insight Operasional (tampil di atas sub-tab Insight) */}
+        {view === "Insight" && insightData?.ai_insight && (
+          <div className="card" style={{ marginBottom: '20px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <h3 style={{ margin: 0 }}>AI Insight Operasional</h3>
+                <div style={{ fontSize: '0.75rem', color: '#6B7280', marginTop: '4px' }}>
+                  Ringkasan cerdas dari data order terverifikasi, rating, dan keamanan ulasan ML #1.
+                </div>
+              </div>
+              <Badge type={insightData.ai_insight.source === 'llm' ? 'success' : 'info'}>
+                {insightData.ai_insight.source === 'llm'
+                  ? `Hybrid LLM (${insightData.ai_insight.model || 'Groq'})`
+                  : insightData.source === 'api'
+                    ? 'Fallback Deterministik'
+                    : 'Data Demo'}
+              </Badge>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '14px' }}>
+              <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '4px 10px', borderRadius: '9999px', backgroundColor: '#F3F4F6', color: '#374151' }}>
+                Pendapatan: {formatRupiah(insightData.total_revenue)}
+              </span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '4px 10px', borderRadius: '9999px', backgroundColor: '#F3F4F6', color: '#374151' }}>
+                Porsi Terjual: {insightData.total_units}
+              </span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '4px 10px', borderRadius: '9999px', backgroundColor: '#F3F4F6', color: '#374151' }}>
+                Rating: {insightData.review_count > 0 ? insightData.avg_rating.toFixed(1) : '—'} ({insightData.review_count} ulasan)
+              </span>
+              <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '4px 10px', borderRadius: '9999px', backgroundColor: '#ECFDF5', color: '#047857' }}>
+                Keamanan ML #1: {insightData.keyword_safety?.badge || 'Belum Cukup Data'}
+              </span>
+            </div>
+
+            <p style={{ fontSize: '0.9rem', color: '#1F2937', lineHeight: 1.55, margin: '0 0 12px 0' }}>
+              {insightData.ai_insight.summary}
+            </p>
+            {Array.isArray(insightData.ai_insight.recommendations) && insightData.ai_insight.recommendations.length > 0 && (
+              <ul style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '0.85rem', color: '#374151' }}>
+                {insightData.ai_insight.recommendations.map((rec, idx) => (
+                  <li key={idx}>{rec}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {/* Dynamic Content */}
         {view === "Analitik" ? renderAnalitikContent() : renderInsightContent()}

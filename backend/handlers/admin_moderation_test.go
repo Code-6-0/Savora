@@ -11,12 +11,15 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/joho/godotenv"
-	"github.com/savora/backend/database"
-	"github.com/savora/backend/models"
+	"github.com/saveplate/backend/database"
+	"github.com/saveplate/backend/models"
 )
 
 // setupModerationTestDB initializes test database connection
 func setupModerationTestDB(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping DB integration test in -short mode")
+	}
 	if database.DB == nil {
 		godotenv.Load("../.env")
 		database.ConnectDB()
@@ -44,7 +47,7 @@ func setupModerationTestDB(t *testing.T) {
 }
 
 // cleanupModerationTestData removes test data after test
-func cleanupModerationTestData(t *testing.T, userIDs ...uint) {
+func cleanupModerationTestData(_ *testing.T, userIDs ...uint) {
 	if database.DB != nil {
 		for _, userID := range userIDs {
 			if userID > 0 {
@@ -139,7 +142,7 @@ func TestModerateUserHandler_Warning(t *testing.T) {
 	var auditCount int64
 	database.DB.Table("audit_logs").
 		Where("actor_id = ? AND action = ? AND target_type = ? AND target_id = ?",
-			adminUser.ID, "MODERATE_USER_WARNING", "USER", targetUser.ID).
+			adminUser.ID, "WARNING_USER", "USER", targetUser.ID).
 		Count(&auditCount)
 
 	if auditCount == 0 {
@@ -231,7 +234,7 @@ func TestModerateUserHandler_Suspend(t *testing.T) {
 	var auditCount int64
 	database.DB.Table("audit_logs").
 		Where("actor_id = ? AND action = ? AND target_type = ? AND target_id = ?",
-			adminUser.ID, "MODERATE_USER_SUSPEND", "USER", targetUser.ID).
+			adminUser.ID, "SUSPEND_USER", "USER", targetUser.ID).
 		Count(&auditCount)
 
 	if auditCount == 0 {
@@ -323,10 +326,32 @@ func TestModerateUserHandler_Approve(t *testing.T) {
 	var auditCount int64
 	database.DB.Table("audit_logs").
 		Where("actor_id = ? AND action = ? AND target_type = ? AND target_id = ?",
-			adminUser.ID, "MODERATE_USER_APPROVE", "USER", targetUser.ID).
+			adminUser.ID, "APPROVE_USER", "USER", targetUser.ID).
 		Count(&auditCount)
 
 	if auditCount == 0 {
 		t.Error("Expected audit log to be created for APPROVE action")
+	}
+}
+
+func TestNormalizeModerateProductStatus(t *testing.T) {
+	cases := []struct {
+		input      string
+		wantStatus string
+		wantAction string
+		wantOK     bool
+	}{
+		{"Active", models.ProductStatusAktif, "MODERATE_PRODUCT_ACTIVE", true},
+		{"Aktif", models.ProductStatusAktif, "MODERATE_PRODUCT_ACTIVE", true},
+		{"Suspended", models.ProductStatusSuspended, "MODERATE_PRODUCT_SUSPENDED", true},
+		{"Warning", "Warning", "MODERATE_PRODUCT_WARNING", true},
+		{"Invalid", "", "", false},
+	}
+	for _, tc := range cases {
+		status, action, ok := normalizeModerateProductStatus(tc.input)
+		if status != tc.wantStatus || action != tc.wantAction || ok != tc.wantOK {
+			t.Errorf("normalizeModerateProductStatus(%q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.input, status, action, ok, tc.wantStatus, tc.wantAction, tc.wantOK)
+		}
 	}
 }

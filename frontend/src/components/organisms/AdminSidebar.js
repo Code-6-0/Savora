@@ -11,9 +11,7 @@ import {
   AlertTriangle,
   Store,
   Users,
-  UserCheck,
   DollarSign,
-  Megaphone,
   LifeBuoy,
   Settings,
   User,
@@ -28,30 +26,28 @@ export default function AdminSidebar({ onClose }) {
   const [badgeCounts, setBadgeCounts] = useState({
     verifikasi: 0,
     moderasiListing: 0,
-    iklan: 0,
     helpCenter: 0
   });
 
   useEffect(() => {
+    async function fetchBadgeCounts() {
+      try {
+        const data = await apiFetch('/admin/reports/summary');
+        if (data.success && data.data?.summary) {
+          const s = data.data.summary;
+          setBadgeCounts({
+            verifikasi: s.umkm_pending_count || 0,
+            moderasiListing: s.listing_moderasi_count || 0,
+            helpCenter: s.tiket_help_baru_count || 0
+          });
+        }
+      } catch (err) {
+        console.error('Failed to fetch badge counts:', err);
+      }
+    }
+
     fetchBadgeCounts();
   }, []);
-
-  async function fetchBadgeCounts() {
-    try {
-      const data = await apiFetch('/admin/reports/summary');
-      if (data.success && data.data?.summary) {
-        const s = data.data.summary;
-        setBadgeCounts({
-          verifikasi: (s.umkm_pending_count || 0) + (s.mitra_pending_count || 0),
-          moderasiListing: s.listing_moderasi_count || 0,
-          iklan: s.iklan_pending_count || 0,
-          helpCenter: s.tiket_help_baru_count || 0
-        });
-      }
-    } catch (err) {
-      console.error('Failed to fetch badge counts:', err);
-    }
-  }
 
   // Menu struktur sesuai spec §1
   const menuGroups = [
@@ -89,11 +85,6 @@ export default function AdminSidebar({ onClose }) {
           name: "Kelola Customer",
           href: "/admin/customers",
           icon: <Users size={20} />
-        },
-        {
-          name: "Kelola Mitra Donasi",
-          href: "/admin/mitra-donasi",
-          icon: <UserCheck size={20} />
         }
       ]
     },
@@ -104,12 +95,6 @@ export default function AdminSidebar({ onClose }) {
           name: "Keuangan Platform",
           href: "/admin/keuangan",
           icon: <DollarSign size={20} />
-        },
-        {
-          name: "Manajemen Iklan",
-          href: "/admin/iklan",
-          icon: <Megaphone size={20} />,
-          badge: badgeCounts.iklan
         }
       ]
     },
@@ -133,8 +118,8 @@ export default function AdminSidebar({ onClose }) {
 
   const handleLogout = () => {
     if (typeof window !== 'undefined') {
-      localStorage.removeItem('savora_token');
-      localStorage.removeItem('savora_user');
+      localStorage.removeItem('saveplate_token');
+      localStorage.removeItem('saveplate_user');
       window.location.href = '/login';
     }
   };
@@ -144,7 +129,7 @@ export default function AdminSidebar({ onClose }) {
       <div className="sidebar">
         <div className="sidebar-header">
           <span style={{ color: "var(--primary-color)", fontSize: "24px" }}>⚲</span>
-          <span style={{ fontWeight: 700 }}>Savora</span>
+          <span style={{ fontWeight: 700 }}>SavePlate</span>
           <span style={{
             marginLeft: '8px',
             fontSize: '10px',

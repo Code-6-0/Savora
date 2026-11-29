@@ -36,14 +36,20 @@ import {
   computeProductScore,
   fallbackMarketplaceProducts,
   fetchMarketplaceProduct,
-  fetchMarketplaceProducts,
+  fetchRecommendedProducts,
   normalizeMarketplaceProduct,
 } from "@/lib/marketplace";
 import { foodScoreBand, rescueTimeColor, rescueTimeParts } from "@/lib/foodScore";
-import { classifyReviewText, deriveRestaurantSafety } from "@/lib/reviews";
+import {
+  classifyReviewText,
+  deriveRestaurantSafety,
+  fetchProductReviews,
+  fetchUmkmKeywordSafety,
+  normalizeSafetyLevel,
+} from "@/lib/reviews";
 import { computeCheckoutPricing } from "@/lib/pricing";
 import { useCart } from "@/lib/CartContext";
-import SavoraNavbar from "@/components/navbar/SavoraNavbar";
+import SavePlateNavbar from "@/components/navbar/SavePlateNavbar";
 
 function formatRupiah(value) {
   return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value);
@@ -78,7 +84,7 @@ function TimerDisplay({ seconds }) {
   // band skor, keduanya boleh berbeda.
   const timeColor = rescueTimeColor(seconds);
   return (
-    <div className={`savora-rescue-timer ${timeColor.className}`}>
+    <div className={`saveplate-rescue-timer ${timeColor.className}`}>
       <span><Clock3 size={14} color="#e17100" aria-hidden="true" /> Smart Rescue Timer</span>
       <div><b>{time.hours}</b><small>jam</small><b>{time.minutes}</b><small>menit</small><b>{time.seconds}</b><small>detik</small></div>
     </div>
@@ -99,7 +105,7 @@ function ReviewComment({ comment }) {
         if (!part) return null;
         if (unique.includes(part.toLowerCase())) {
           const className = classifyReviewText(part).level.className;
-          return <mark key={index} className={`savora-kw ${className}`}>{part}</mark>;
+          return <mark key={index} className={`saveplate-kw ${className}`}>{part}</mark>;
         }
         return <span key={index}>{part}</span>;
       })}
@@ -119,6 +125,9 @@ export default function ProductDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefetching, setIsRefetching] = useState(false);
   const [relatedProducts, setRelatedProducts] = useState([]);
+  const [apiReviews, setApiReviews] = useState(null);
+  const [apiKeywordSafety, setApiKeywordSafety] = useState(null);
+  const [showAllReviews, setShowAllReviews] = useState(false);
 
   const loadProduct = useCallback(async () => {
     try {
@@ -135,29 +144,49 @@ export default function ProductDetailPage() {
     loadProduct();
   }, [loadProduct]);
 
-  // Fetch related products
+  // Fetch ML #2 similar/related products
   useEffect(() => {
+    let active = true;
     async function loadRelated() {
       try {
-        const result = await fetchMarketplaceProducts();
-        const now = Date.now();
-        // Filter: exclude current product, exclude expired, take max 4
-        const filtered = result.products
-          .filter((p) => p.id !== id)
-          .filter((p) => {
-            const { score, remainingSeconds } = computeProductScore(p, now, 0);
-            return score > 0 && remainingSeconds > 0;
-          })
-          .slice(0, 4);
-        setRelatedProducts(filtered);
+        const res = await fetchRecommendedProducts({ productId: id, limit: 4 });
+        const nowTs = Date.now();
+        const filtered = (res.products || []).filter((p) => {
+          if (String(p.id) === id) return false;
+          const { score, remainingSeconds } = computeProductScore(p, nowTs, 0);
+          return score > 0 && remainingSeconds > 0;
+        }).slice(0, 4);
+        if (active) setRelatedProducts(filtered);
       } catch {
-        setRelatedProducts([]);
+        if (active) setRelatedProducts([]);
       }
     }
     if (product) {
       loadRelated();
     }
+    return () => {
+      active = false;
+    };
   }, [product, id]);
+
+  // Fetch ML #1 reviews & keyword safety badge per UMKM
+  useEffect(() => {
+    let active = true;
+    if (!product) return () => { active = false; };
+    Promise.all([
+      fetchProductReviews(product.id),
+      product.umkm_id
+        ? fetchUmkmKeywordSafety(product.umkm_id)
+        : Promise.resolve({ safety_level: null, total_aman: 0, total_warning: 0, total_gawat: 0, source: "fallback" }),
+    ]).then(([revRes, kwRes]) => {
+      if (!active) return;
+      setApiReviews(revRes.source === "api" ? revRes.reviews : null);
+      setApiKeywordSafety(kwRes.source === "api" ? kwRes : null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [product]);
 
   const handleRetry = () => {
     setIsRefetching(true);
@@ -165,26 +194,38 @@ export default function ProductDetailPage() {
   };
 
   const now = useNow();
+  const displayReviews = useMemo(
+    () => (apiReviews !== null ? apiReviews : (product?.reviews || [])),
+    [apiReviews, product],
+  );
+  const hasKeywordData = Boolean(
+    apiKeywordSafety?.source === "api" &&
+    (apiKeywordSafety.total_aman + apiKeywordSafety.total_warning + apiKeywordSafety.total_gawat > 0),
+  );
+  const effectiveApiSafety = (displayReviews.length >= 3 || hasKeywordData)
+    ? apiKeywordSafety?.safety_level
+    : product?.safety_level;
+
   const safety = useMemo(
-    () => deriveRestaurantSafety(product?.reviews, product?.safety_level),
-    [product],
+    () => deriveRestaurantSafety(displayReviews, effectiveApiSafety),
+    [displayReviews, effectiveApiSafety],
   );
 
   // Loading state: tampilkan skeleton
   if (isLoading) {
     return (
       <div style={{ background: '#ffffff', minHeight: '100vh' }}>
-        <SavoraNavbar />
+        <SavePlateNavbar />
         <main style={{ maxWidth: '1151px', margin: '0 auto', padding: '24px 32px' }}>
-          <div className="savora-skeleton-line" style={{ width: "120px", height: "20px", marginBottom: "25px", background: '#e5e7eb' }} />
+          <div className="saveplate-skeleton-line" style={{ width: "120px", height: "20px", marginBottom: "25px", background: '#e5e7eb' }} />
           <div style={{ display: 'flex', gap: '40px' }}>
             <div style={{ width: '639px' }}>
-              <div className="savora-skeleton-pulse" style={{ width: "100%", height: "479px", borderRadius: "18px", background: '#f3f4f6' }} />
+              <div className="saveplate-skeleton-pulse" style={{ width: "100%", height: "479px", borderRadius: "18px", background: '#f3f4f6' }} />
             </div>
             <div style={{ width: '408px' }}>
-              <div className="savora-skeleton-line" style={{ width: "70%", height: "32px", marginBottom: "12px", background: '#e5e7eb' }} />
-              <div className="savora-skeleton-line" style={{ width: "90%", height: "16px", marginBottom: "8px", background: '#e5e7eb' }} />
-              <div className="savora-skeleton-line" style={{ width: "60%", height: "24px", background: '#e5e7eb' }} />
+              <div className="saveplate-skeleton-line" style={{ width: "70%", height: "32px", marginBottom: "12px", background: '#e5e7eb' }} />
+              <div className="saveplate-skeleton-line" style={{ width: "90%", height: "16px", marginBottom: "8px", background: '#e5e7eb' }} />
+              <div className="saveplate-skeleton-line" style={{ width: "60%", height: "24px", background: '#e5e7eb' }} />
             </div>
           </div>
         </main>
@@ -195,7 +236,7 @@ export default function ProductDetailPage() {
   if (!product) {
     return (
       <div style={{ background: '#ffffff', minHeight: '100vh', fontFamily: '"Plus Jakarta Sans", sans-serif' }}>
-        <SavoraNavbar />
+        <SavePlateNavbar />
         <main style={{ maxWidth: '600px', margin: '0 auto', padding: '80px 32px', textAlign: 'center' }}>
           <h1 style={{ fontSize: '28px', fontWeight: '700', color: '#1d1d1d', marginBottom: '16px' }}>Produk tidak ditemukan</h1>
           <p style={{ fontSize: '15px', color: '#6b7280', marginBottom: '32px', lineHeight: '1.6' }}>Rescue deal ini mungkin sudah habis atau tidak aktif.</p>
@@ -216,7 +257,7 @@ export default function ProductDetailPage() {
   if (expired) {
     return (
       <div style={{ background: '#ffffff', minHeight: '100vh', fontFamily: '"Plus Jakarta Sans", sans-serif' }}>
-        <SavoraNavbar />
+        <SavePlateNavbar />
         <main style={{ maxWidth: '600px', margin: '0 auto', padding: '80px 32px', textAlign: 'center' }}>
           <h1 style={{ fontSize: '28px', fontWeight: '700', color: '#1d1d1d', marginBottom: '16px' }}>Rescue deal telah berakhir</h1>
           <p style={{ fontSize: '15px', color: '#6b7280', marginBottom: '8px', lineHeight: '1.6' }}>
@@ -233,7 +274,13 @@ export default function ProductDetailPage() {
   }
 
   const savings = product.original_price - product.rescue_price;
-  const reviewAverage = product.reviews?.length ? (product.reviews.reduce((sum, review) => sum + review.rating, 0) / product.reviews.length).toFixed(1) : null;
+  const reviewAverage = displayReviews.length ? (displayReviews.reduce((sum, review) => sum + review.rating, 0) / displayReviews.length).toFixed(1) : null;
+  const hasSafetyBadge = displayReviews.length >= 1 || hasKeywordData || Boolean(normalizeSafetyLevel(product?.safety_level));
+  const safetyBadgeStyle = safety.level.key === "gawat"
+    ? { bg: "#fee2e2", color: "#dc2626" }
+    : safety.level.key === "warning"
+      ? { bg: "#fef3c7", color: "#d97706" }
+      : { bg: "#eaf8ec", color: "#0b7a3b" };
 
   // Timer Rescue Cerdas menggunakan remainingSeconds dari Food Score (sumber yang sama dengan badge timer di list)
   const time = rescueTimeParts(remainingSeconds);
@@ -267,8 +314,8 @@ export default function ProductDetailPage() {
   }
 
   return (
-    <div className="savora-marketplace savora-detail-page" style={{ background: '#ffffff', fontFamily: '"Plus Jakarta Sans", sans-serif' }}>
-      <SavoraNavbar />
+    <div className="saveplate-marketplace saveplate-detail-page" style={{ background: '#ffffff', fontFamily: '"Plus Jakarta Sans", sans-serif' }}>
+      <SavePlateNavbar />
 
       <main style={{ maxWidth: '1151px', margin: '0 auto', padding: '24px 32px' }}>
         {/* Breadcrumb */}
@@ -346,7 +393,7 @@ export default function ProductDetailPage() {
                 </div>
                 <span style={{ fontSize: '13px', fontWeight: '600', color: '#1d1d1d' }}>{reviewAverage}</span>
                 <span style={{ fontSize: '13px', color: '#999999' }}>
-                  ({product.reviews.length} ulasan)
+                  ({displayReviews.length} ulasan)
                 </span>
               </div>
             ) : (
@@ -492,7 +539,7 @@ export default function ProductDetailPage() {
               if (product.pickup_address) {
                 details.push({
                   label: 'Instruksi Pengambilan',
-                  text: `Tunjukkan konfirmasi pesanan Savora Anda. Lokasi pengambilan: ${product.pickup_address}`
+                  text: `Tunjukkan konfirmasi pesanan SavePlate Anda. Lokasi pengambilan: ${product.pickup_address}`
                 });
               }
 
@@ -533,7 +580,17 @@ export default function ProductDetailPage() {
 
                   // Produksi
                   if (product.production_time || product.productionTime) {
-                    const prodTime = product.production_time || product.productionTime;
+                    const rawProd = product.production_time || product.productionTime;
+                    const parsedProd = new Date(rawProd);
+                    const prodTime = Number.isNaN(parsedProd.getTime())
+                      ? rawProd
+                      : parsedProd.toLocaleString('id-ID', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
                     statusRows.push({ label: 'Produksi', value: prodTime });
                   }
 
@@ -542,6 +599,11 @@ export default function ProductDetailPage() {
                     const packagingValue = product.packaging_condition || product.packaging;
                     statusRows.push({ label: 'Kemasan', value: packagingValue });
                   }
+
+                  statusRows.push({
+                    label: 'Keamanan Ulasan (ML)',
+                    value: hasSafetyBadge ? safety.level.label : 'Belum Cukup Data',
+                  });
 
                   return statusRows.map((item, idx) => (
                     <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -567,11 +629,17 @@ export default function ProductDetailPage() {
                   </div>
                 </div>
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px', flexWrap: 'wrap' }}>
                     <h3 style={{ fontSize: '20px', fontWeight: '600', color: '#1d1d1d', margin: 0 }}>{product.vendor}</h3>
                     <div style={{ background: '#eaf8ec', padding: '2px 8px', borderRadius: '9999px', display: 'flex', alignItems: 'center', gap: '4px' }}>
                       <Check size={9} style={{ color: '#0b7a3b' }} />
                       <span style={{ fontSize: '9px', fontWeight: '600', color: '#0b7a3b' }}>Restoran Terverifikasi</span>
+                    </div>
+                    <div style={{ background: hasSafetyBadge ? safetyBadgeStyle.bg : '#f3f4f6', padding: '2px 10px', borderRadius: '9999px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      {hasSafetyBadge && safetyIcon(safety.level.key)}
+                      <span style={{ fontSize: '10px', fontWeight: '600', color: hasSafetyBadge ? safetyBadgeStyle.color : '#6b7280' }}>
+                        {hasSafetyBadge ? `Keamanan Ulasan (ML): ${safety.level.label}` : 'Keamanan Ulasan: Belum Cukup Data'}
+                      </span>
                     </div>
                   </div>
                   {product.pickup_address && (
@@ -598,19 +666,28 @@ export default function ProductDetailPage() {
 
         {/* Section 3: Reviews */}
         <div style={{ marginTop: '60px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '28px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '28px', gap: '12px', flexWrap: 'wrap' }}>
             <div>
               <p style={{ fontSize: '14px', fontWeight: '600', color: '#0b7a3b', margin: '0 0 8px 0' }}>Apa kata pelanggan</p>
-              <h2 style={{ fontSize: '20px', fontWeight: '600', color: '#1d1d1d', margin: 0 }}>Ulasan Pelanggan</h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <h2 style={{ fontSize: '20px', fontWeight: '600', color: '#1d1d1d', margin: 0 }}>Ulasan Pelanggan</h2>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '4px 10px', borderRadius: '9999px', fontSize: '11px', fontWeight: '600', background: hasSafetyBadge ? safetyBadgeStyle.bg : '#f3f4f6', color: hasSafetyBadge ? safetyBadgeStyle.color : '#6b7280' }}>
+                  {hasSafetyBadge && safetyIcon(safety.level.key)}
+                  {hasSafetyBadge ? `Keamanan Ulasan (ML): ${safety.level.label}` : 'Keamanan Ulasan: Belum Cukup Data'}
+                </span>
+              </div>
             </div>
-            {product.reviews && product.reviews.length > 0 && (
-              <button style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'none', border: 'none', color: '#0b7a3b', fontSize: '11.6px', fontWeight: '500', cursor: 'pointer' }}>
-                Lihat semua {product.reviews.length} ulasan
+            {displayReviews.length > 2 && (
+              <button
+                onClick={() => setShowAllReviews((prev) => !prev)}
+                style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'none', border: 'none', color: '#0b7a3b', fontSize: '11.6px', fontWeight: '500', cursor: 'pointer' }}
+              >
+                {showAllReviews ? 'Tampilkan lebih sedikit' : `Lihat semua ${displayReviews.length} ulasan`}
                 <ChevronRight size={11} />
               </button>
             )}
           </div>
-          {product.reviews && product.reviews.length > 0 ? (
+          {displayReviews.length > 0 ? (
             <div style={{ display: 'flex', gap: '28px' }}>
               {/* Review Summary */}
               <div style={{ width: '229px', background: '#ffffff', borderRadius: '18px', padding: '21px' }}>
@@ -622,12 +699,12 @@ export default function ProductDetailPage() {
                     return <Star key={i} size={13} fill={filled ? "#ffb900" : "none"} stroke="#ffb900" />;
                   })}
                 </div>
-                <p style={{ fontSize: '10px', color: '#999999', margin: '8px 0 18px 0' }}>{product.reviews.length} ulasan terverifikasi</p>
+                <p style={{ fontSize: '10px', color: '#999999', margin: '8px 0 18px 0' }}>{displayReviews.length} ulasan terverifikasi</p>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
                   {(() => {
                     const distribution = [5, 4, 3, 2, 1].map(stars => {
-                      const count = product.reviews.filter(r => r.rating === stars).length;
-                      const width = product.reviews.length > 0 ? Math.round((count / product.reviews.length) * 100) : 0;
+                      const count = displayReviews.filter(r => r.rating === stars).length;
+                      const width = displayReviews.length > 0 ? Math.round((count / displayReviews.length) * 100) : 0;
                       return { stars, count, width };
                     });
                     return distribution.map(item => (
@@ -646,8 +723,8 @@ export default function ProductDetailPage() {
 
               {/* Review Cards */}
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                {product.reviews.slice(0, 2).map((review, idx) => (
-                  <div key={idx} style={{ background: '#ffffff', borderRadius: '18px', padding: '21px' }}>
+                {(showAllReviews ? displayReviews : displayReviews.slice(0, 2)).map((review, idx) => (
+                  <div key={review.id || idx} style={{ background: '#ffffff', borderRadius: '18px', padding: '21px' }}>
                     <div style={{ display: 'flex', gap: '11px', marginBottom: '12px' }}>
                       <div style={{ width: '32px', height: '32px', borderRadius: '50%', background: '#0b7a3b', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontSize: '10.7px', fontWeight: '600' }}>
                         {(review.name || 'A').substring(0, 2).toUpperCase()}
@@ -660,11 +737,32 @@ export default function ProductDetailPage() {
                           ))}
                         </div>
                       </div>
-                      <span style={{ fontSize: '10px', color: '#999999' }}>Baru-baru ini</span>
+                      <span style={{ fontSize: '10px', color: '#999999' }}>
+                        {review.created_at
+                          ? new Date(review.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+                          : 'Baru-baru ini'}
+                      </span>
                     </div>
                     <p style={{ fontSize: '11.6px', color: '#555555', lineHeight: '1.5', margin: 0 }}>
                       <ReviewComment comment={review.comment} />
                     </p>
+                    {Array.isArray(review.review_keywords) && review.review_keywords.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
+                        {review.review_keywords.map((kw, kwIdx) => {
+                          const lvl = String(kw.level || '').toUpperCase();
+                          const chipStyle = lvl === 'GAWAT'
+                            ? { bg: '#fee2e2', text: '#dc2626' }
+                            : lvl === 'WARNING'
+                              ? { bg: '#fef3c7', text: '#d97706' }
+                              : { bg: '#eaf8ec', text: '#0b7a3b' };
+                          return (
+                            <span key={kw.id || kwIdx} style={{ fontSize: '10px', fontWeight: '600', padding: '2px 8px', borderRadius: '9999px', background: chipStyle.bg, color: chipStyle.text }}>
+                              {kw.keyword} · {lvl || 'AMAN'}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -730,6 +828,11 @@ export default function ProductDetailPage() {
                             <span style={{ fontSize: '9.9px', color: '#bbbbbb', textDecoration: 'line-through' }}>{formatRupiah(item.original_price)}</span>
                           )}
                         </div>
+                        {item.recommendation_reason && (
+                          <p style={{ fontSize: '9.9px', color: '#0b7a3b', fontWeight: '500', margin: '6px 0 0 0' }}>
+                            {item.recommendation_reason}
+                          </p>
+                        )}
                       </div>
                     </div>
                   </Link>
@@ -744,7 +847,7 @@ export default function ProductDetailPage() {
       <footer className="beranda-footer">
         <div className="beranda-footer-container">
           <div className="beranda-footer-column-brand">
-            <div className="beranda-footer-wordmark">Savora</div>
+            <div className="beranda-footer-wordmark">SavePlate</div>
             <p className="beranda-footer-mission">
               Misi kami sederhana: Tidak boleh ada makanan enak yang terbuang sia-sia.
               Bergabunglah dengan ribuan penyelamat makanan lainnya di seluruh Indonesia.
@@ -779,7 +882,7 @@ export default function ProductDetailPage() {
           <div className="beranda-footer-column">
             <h4>Informasi</h4>
             <Link href="/marketplace">Tentang Kami</Link>
-            <Link href="/marketplace">Bantuan & FAQ</Link>
+            <Link href="/help-center">Bantuan & FAQ</Link>
             <Link href="/marketplace">Syarat & Ketentuan</Link>
             <Link href="/marketplace">Kebijakan Privasi</Link>
           </div>
@@ -809,7 +912,7 @@ export default function ProductDetailPage() {
         </div>
 
         <div className="beranda-footer-bottom">
-          <span>© 2026 Savora Platform. Proudly Made In Indonesia for the Earth.</span>
+          <span>© 2026 SavePlate Platform. Proudly Made In Indonesia for the Earth.</span>
           <div className="beranda-footer-bottom-links">
             <span>SECURITY</span>
             <span>SITEMAP</span>
@@ -818,7 +921,7 @@ export default function ProductDetailPage() {
         </div>
       </footer>
 
-      {notice && <div className="savora-toast" role="status">✓ {notice}</div>}
+      {notice && <div className="saveplate-toast" role="status">✓ {notice}</div>}
     </div>
   );
 }
